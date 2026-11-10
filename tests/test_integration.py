@@ -22,7 +22,7 @@ class Base(unittest.TestCase):
             "DATA_HOME": self.data, "CONFIG_HOME": self.config, "APPLICATIONS_DIR": self.apps_dir,
             "ICONS_DIR": self.icons_dir, "DATA_DIR": self.data / "winbridge",
             "PREFIXES_DIR": self.data / "winbridge" / "prefixes", "RUNTIMES_DIR": self.data / "winbridge" / "rt",
-            "LOG_DIR": root / "log", "DOWNLOAD_DIR": root / "dl",
+            "LOG_DIR": root / "log", "DOWNLOAD_DIR": root / "dl", "HOME": root / "home",
         }.items():
             p = mock.patch.object(paths, name, val)
             p.start()
@@ -200,6 +200,62 @@ class AppEntryTests(Base):
 
     def test_remove_missing_ok(self):
         integration.remove_app_entry("nothing")
+
+
+class DesktopShortcutTests(Base):
+    def setUp(self):
+        super().setUp()
+        self.home = self.root / "home"
+        self.desk = self.home / "Asztal"
+        self.desk.mkdir(parents=True)
+        self.config.mkdir(parents=True)
+        (self.config / "user-dirs.dirs").write_text('XDG_DESKTOP_DIR="$HOME/Asztal"\n')
+        p = mock.patch.object(integration, "extract_icon", return_value=False)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def app(self, **kw):
+        base = dict(id="fl-studio-21", name="FL Studio 21", exe="/p/FL64.exe", prefix="/p")
+        base.update(kw)
+        return App(**base)
+
+    def test_shortcut_mirrors_menu_entry_and_is_removed(self):
+        menu = integration.write_app_entry(self.app())
+        shortcut = self.desk / "FL Studio 21.desktop"
+        self.assertEqual(shortcut.read_text(), menu.read_text())
+        self.assertEqual(shortcut.stat().st_mode & 0o777, 0o755)
+        integration.write_app_entry(self.app())  # rewrite in place, no duplicate
+        self.assertEqual(sorted(p.name for p in self.desk.iterdir()), ["FL Studio 21.desktop"])
+        integration.remove_app_entry("fl-studio-21")
+        self.assertEqual(list(self.desk.iterdir()), [])
+
+    def test_never_overwrites_foreign_file(self):
+        mine = self.desk / "FL Studio 21.desktop"
+        mine.write_text("[Desktop Entry]\nName=user's own\n")
+        integration.write_app_entry(self.app())
+        self.assertEqual(mine.read_text(), "[Desktop Entry]\nName=user's own\n")
+        self.assertTrue((self.desk / "FL Studio 21 (2).desktop").is_file())
+        integration.remove_app_entry("fl-studio-21")
+        self.assertTrue(mine.exists())
+        self.assertFalse((self.desk / "FL Studio 21 (2).desktop").exists())
+
+    def test_unsafe_name_stays_in_desktop_dir(self):
+        integration.write_app_entry(self.app(name="../../etc/x:y"))
+        self.assertEqual([p.name for p in self.desk.iterdir()], ["etc x y.desktop"])
+
+    def test_desktop_dir_variants(self):
+        self.assertEqual(integration.desktop_dir(), self.desk)
+        (self.config / "user-dirs.dirs").write_text('XDG_DESKTOP_DIR="$HOME/"\n')
+        self.assertIsNone(integration.desktop_dir())  # desktop disabled -> never litter $HOME
+        (self.config / "user-dirs.dirs").write_text('XDG_DESKTOP_DIR="$HOME/Nope"\n')
+        self.assertIsNone(integration.desktop_dir())
+        (self.config / "user-dirs.dirs").unlink()
+        (self.home / "Desktop").mkdir()
+        self.assertEqual(integration.desktop_dir(), self.home / "Desktop")
+
+    def test_no_desktop_dir_still_writes_menu_entry(self):
+        (self.config / "user-dirs.dirs").write_text('XDG_DESKTOP_DIR="$HOME/Nope"\n')
+        self.assertTrue(integration.write_app_entry(self.app()).is_file())
 
 
 if __name__ == "__main__":

@@ -276,8 +276,10 @@ def write_app_entry(app: App) -> Path:
     if wm:
         entries.insert(8, ("StartupWMClass", _escape_value(wm)))
     dest = _entry_path(app.id)
-    _atomic_write(dest, _desktop_text(entries), 0o755)
+    text = _desktop_text(entries)
+    _atomic_write(dest, text, 0o755)
     _refresh_databases()
+    _write_desktop_shortcut(app, text)
     return dest
 
 
@@ -286,9 +288,83 @@ def remove_app_entry(app_id: str) -> None:
         _check_id(app_id)
     except ValueError:
         return
-    for p in (_entry_path(app_id), _icon_path(app_id)):
+    for p in (_entry_path(app_id), _icon_path(app_id), _find_desktop_shortcut(app_id)):
+        if p is None:
+            continue
         try:
             p.unlink()
         except OSError:
             pass
     _refresh_databases()
+
+
+# ---------------------------------------------------------------------------- desktop shortcuts
+
+_USER_DIRS_RE = re.compile(r'^XDG_DESKTOP_DIR="(.*)"\s*$', re.M)
+
+
+def desktop_dir() -> Path | None:
+    """The user's desktop folder (XDG user-dirs, e.g. ~/Asztal), or None when there is none.
+
+    XDG sets the desktop to $HOME when it is disabled; shortcuts never go there.
+    """
+    path: Path | None = None
+    try:
+        m = _USER_DIRS_RE.search((paths.CONFIG_HOME / "user-dirs.dirs").read_text(encoding="utf-8"))
+    except OSError:
+        m = None
+    if m:
+        raw = m.group(1)
+        if raw.startswith("$HOME"):
+            path = paths.HOME / raw[len("$HOME"):].lstrip("/")
+        elif raw.startswith("/"):
+            path = Path(raw)
+    else:
+        path = paths.HOME / "Desktop"
+    if path is None or not path.is_dir() or path.resolve() == paths.HOME.resolve():
+        return None
+    return path
+
+
+def _shortcut_name(name: str) -> str:
+    safe = re.sub(r'[/\\\x00-\x1f:*?"<>|\s]+', " ", name).strip(" .") or "app"
+    return safe[:80]
+
+
+def _is_ours(p: Path, app_id: str) -> bool:
+    try:
+        return f"\nX-Winbridge-Id={app_id}\n" in p.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False
+
+
+def _find_desktop_shortcut(app_id: str) -> Path | None:
+    d = desktop_dir()
+    if d is None:
+        return None
+    for p in d.glob("*.desktop"):
+        if _is_ours(p, app_id):
+            return p
+    return None
+
+
+def _write_desktop_shortcut(app: App, text: str) -> Path | None:
+    """Copy of the menu entry on the desktop, marked trusted so GNOME launches it on double-click.
+    Never overwrites a file that is not this app's shortcut."""
+    d = desktop_dir()
+    if d is None:
+        return None
+    dest = _find_desktop_shortcut(app.id)
+    if dest is None:
+        base = _shortcut_name(app.name or app.id)
+        dest = d / f"{base}.desktop"
+        i = 2
+        while dest.exists() and not _is_ours(dest, app.id):
+            dest = d / f"{base} ({i}).desktop"
+            i += 1
+    try:
+        _atomic_write(dest, text, 0o755)
+    except OSError:
+        return None
+    _run_optional(["gio", "set", str(dest), "metadata::trusted", "true"])
+    return dest
