@@ -1,0 +1,11 @@
+[[recipe]]
+match = "npp.*.Installer*.exe"
+winetricks = ["corefonts"]
+runner = "wine"
+notes = "Notepad++ installer; core fonts give correct text metrics."
+
+[[recipe]]
+match = "notepad++.exe"
+winetricks = ["corefonts"]
+runner = "wine"
+notes = "Runs fine on plain Wine."

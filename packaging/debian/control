@@ -1,0 +1,50 @@
+Source: winbridge
+Section: utils
+Priority: optional
+Maintainer: Winbridge developers <noreply@example.invalid>
+Build-Depends: debhelper-compat (= 13),
+ dh-python,
+ pybuild-plugin-pyproject,
+ python3-all,
+ python3-setuptools,
+ python3-wheel
+Standards-Version: 4.6.2
+Rules-Requires-Root: no
+
+Package: winbridge
+Architecture: all
+Depends: ${python3:Depends},
+ ${misc:Depends},
+ python3,
+ python3-gi,
+ gir1.2-gtk-4.0,
+ gir1.2-adw-1,
+ wine,
+ winetricks,
+ cabextract,
+ icoutils,
+ libnotify-bin,
+ policykit-1 | polkitd,
+ unzip,
+ xdg-utils,
+ shared-mime-info,
+ desktop-file-utils
+Recommends: wine32 | wine32:i386,
+ libvulkan1:i386,
+ mesa-vulkan-drivers:i386,
+ libgnutls30:i386,
+ libasound2-plugins:i386,
+ libpulse0:i386,
+ libgif7:i386,
+ gstreamer1.0-plugins-good
+Suggests: lutris,
+ flatpak
+Description: Run Windows programs on Linux like native apps
+ Winbridge drives Wine, Proton-GE (through umu-launcher) and friends so that
+ .exe, .msi and .bat files open with a double-click. Each program gets its own
+ Wine prefix, known applications get fixes from a recipe database, and
+ installed programs appear in the application menu with their own icon.
+ .
+ The 32-bit libraries listed under Recommends need the i386 architecture:
+ run "sudo dpkg --add-architecture i386 && sudo apt update" first, then
+ "sudo apt install wine32:i386".

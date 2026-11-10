@@ -1,0 +1,11 @@
+[[recipe]]
+match = "setup_galaxy_*.exe"
+winetricks = ["corefonts"]
+runner = "auto"
+notes = "GOG Galaxy installer."
+
+[[recipe]]
+match = "GalaxyClient.exe"
+winetricks = ["corefonts"]
+runner = "auto"
+notes = "Galaxy client is Chromium Embedded Framework based."

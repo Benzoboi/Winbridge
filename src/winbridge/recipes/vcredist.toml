@@ -1,0 +1,4 @@
+[[recipe]]
+match = "vc_redist.x*.exe"
+runner = "wine"
+notes = "Redistributable installers. Usually unnecessary, as winetricks vcrun2022 does the same."

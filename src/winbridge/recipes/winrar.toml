@@ -1,0 +1,4 @@
+[[recipe]]
+match = "winrar-*.exe"
+runner = "wine"
+notes = "WinRAR needs no extra components."

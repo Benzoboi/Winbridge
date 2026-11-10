@@ -1,0 +1,18 @@
+# Microsoft Office 2010/2013-era applications. Newer Office (click-to-run) does not work in Wine.
+[[recipe]]
+match = "WINWORD.EXE"
+winetricks = ["corefonts", "msxml6", "gdiplus", "win7"]
+runner = "wine"
+notes = "Office 2010/2013 only. 32-bit prefix is recommended for 32-bit Office."
+
+[[recipe]]
+match = "EXCEL.EXE"
+winetricks = ["corefonts", "msxml6", "gdiplus", "win7"]
+runner = "wine"
+notes = "Office 2010/2013 only."
+
+[[recipe]]
+match = "POWERPNT.EXE"
+winetricks = ["corefonts", "msxml6", "gdiplus", "win7"]
+runner = "wine"
+notes = "Office 2010/2013 only."

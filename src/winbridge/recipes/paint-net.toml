@@ -1,0 +1,5 @@
+[[recipe]]
+match = "paint.net.4*.exe"
+winetricks = ["corefonts", "dotnet48"]
+runner = "wine"
+notes = "Paint.NET 4.x needs .NET Framework 4.8; dotnet48 takes several minutes and may show dialogs. Paint.NET 5 needs .NET 8 and is not covered."

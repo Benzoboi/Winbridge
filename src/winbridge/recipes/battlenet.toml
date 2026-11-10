@@ -1,0 +1,11 @@
+[[recipe]]
+match = "Battle.net-Setup*.exe"
+winetricks = ["corefonts"]
+runner = "proton"
+notes = "Use Proton-GE. Installer downloads the launcher; internet access required."
+
+[[recipe]]
+match = "Battle.net.exe"
+winetricks = ["corefonts"]
+runner = "proton"
+notes = "Use Proton-GE. Blizzard games with Warden anti-cheat support varies per title."

@@ -1,0 +1,35 @@
+# Maintainer: winbridge developers
+pkgname=winbridge
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="Run Windows .exe files like native apps (Wine, Proton-GE, umu)"
+arch=('any')
+license=('custom')
+depends=('python' 'python-gobject' 'gtk4' 'libadwaita' 'libnotify' 'polkit'
+         'wine' 'wine-mono' 'wine-gecko' 'winetricks' 'cabextract' 'icoutils' 'unzip' 'tar'
+         'xdg-utils' 'shared-mime-info' 'desktop-file-utils'
+         'vulkan-icd-loader' 'lib32-vulkan-icd-loader' 'lib32-mesa'
+         'lib32-gnutls' 'lib32-alsa-plugins' 'lib32-libpulse' 'giflib'
+         'gst-plugins-good' 'gst-plugins-base')
+optdepends=('umu-launcher: Proton runner (otherwise winbridge downloads its own copy)'
+            'lutris: optional game manager'
+            'flatpak: needed for Bottles')
+makedepends=('python-build' 'python-installer' 'python-setuptools' 'python-wheel')
+install=winbridge.install
+# Create the tarball first:  ../make-source.sh .   (writes winbridge-$pkgver.tar.gz here)
+source=("$pkgname-$pkgver.tar.gz")
+sha256sums=('SKIP')  # locally generated tarball; replace with a real sum for a release
+
+build() {
+  cd "$pkgname-$pkgver"
+  python -m build --wheel --no-isolation
+}
+
+package() {
+  cd "$pkgname-$pkgver"
+  python -m installer --destdir="$pkgdir" dist/*.whl
+  install -Dm644 packaging/share/io.github.winbridge.desktop \
+    "$pkgdir/usr/share/applications/io.github.winbridge.desktop"
+  install -Dm644 packaging/share/icons/hicolor/scalable/apps/winbridge.svg \
+    "$pkgdir/usr/share/icons/hicolor/scalable/apps/winbridge.svg"
+}

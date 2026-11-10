@@ -1,0 +1,10 @@
+post_install() {
+  echo "==> Winbridge installed."
+  echo "==> Open \"Winbridge\" from your application menu: the first run finishes setup"
+  echo "    (downloads umu-launcher + GE-Proton, registers .exe/.msi/.bat handling)."
+  echo "==> Wine needs the [multilib] repository enabled in /etc/pacman.conf."
+}
+
+post_upgrade() {
+  echo "==> Winbridge upgraded. Run \`winbridge status\` to check runtimes."
+}

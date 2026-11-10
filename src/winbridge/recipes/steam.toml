@@ -1,0 +1,12 @@
+# Steam client installer. The client UI is Chromium-based and needs core fonts.
+[[recipe]]
+match = "SteamSetup.exe"
+winetricks = ["corefonts"]
+runner = "auto"
+notes = "Installer needs no special flags. If the client window stays blank after install, launch steam.exe with -no-cef-sandbox -cef-disable-gpu."
+
+[[recipe]]
+match = "steam.exe"
+winetricks = ["corefonts"]
+runner = "auto"
+notes = "Wine Steam can show a blank UI; try -no-cef-sandbox -cef-disable-gpu. Native Linux Steam is usually the better choice for games."

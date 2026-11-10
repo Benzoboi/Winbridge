@@ -1,0 +1,14 @@
+#!/bin/sh
+set -e
+
+if [ "$1" = configure ]; then
+  echo "Winbridge installed. Open \"Winbridge\" from the application menu to finish setup."
+  if ! dpkg --print-foreign-architectures | grep -qx i386; then
+    echo "Note: 32-bit Wine libraries need the i386 architecture:"
+    echo "  sudo dpkg --add-architecture i386 && sudo apt update && sudo apt install wine32:i386"
+  fi
+fi
+
+#DEBHELPER#
+
+exit 0

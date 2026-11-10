@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3b82f6"/>
+      <stop offset="1" stop-color="#1e3a8a"/>
+    </linearGradient>
+  </defs>
+  <rect x="8" y="8" width="112" height="112" rx="26" fill="url(#bg)"/>
+  <!-- bridge deck -->
+  <rect x="18" y="74" width="92" height="7" rx="2" fill="#ffffff"/>
+  <!-- towers -->
+  <rect x="30" y="44" width="7" height="30" rx="2" fill="#ffffff"/>
+  <rect x="91" y="44" width="7" height="30" rx="2" fill="#ffffff"/>
+  <!-- cable arc between the towers -->
+  <path d="M33.500 46 Q64 92 94.500 46" fill="none" stroke="#ffffff" stroke-width="4" stroke-linecap="round"/>
+  <!-- hangers -->
+  <g stroke="#bfdbfe" stroke-width="2.500" stroke-linecap="round">
+    <line x1="48" y1="62" x2="48" y2="74"/>
+    <line x1="64" y1="67" x2="64" y2="74"/>
+    <line x1="80" y1="62" x2="80" y2="74"/>
+  </g>
+  <!-- water -->
+  <path d="M18 94 q11.500 -7 23 0 t23 0 t23 0 t23 0" fill="none" stroke="#93c5fd" stroke-width="4" stroke-linecap="round"/>
+</svg>

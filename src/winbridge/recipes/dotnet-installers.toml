@@ -1,0 +1,5 @@
+[[recipe]]
+match = "ndp48-*.exe"
+winetricks = ["win7"]
+runner = "wine"
+notes = "The .NET Framework 4.8 installer wants a Windows 7+ prefix. winetricks dotnet48 is more reliable than running this directly."

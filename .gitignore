@@ -1,0 +1,10 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+*.tar.gz
+graphify-out/
+# local session notes
+HANDOFF.md
+HANDOFF_AGENT_*.md

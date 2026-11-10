@@ -1,0 +1,4 @@
+[[recipe]]
+match = "itch-setup.exe"
+runner = "auto"
+notes = "The itch app itself has a native Linux build; only use this for Windows-only tooling."

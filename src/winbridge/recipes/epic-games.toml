@@ -1,0 +1,11 @@
+[[recipe]]
+match = "EpicInstaller*.exe"
+winetricks = ["corefonts", "vcrun2022"]
+runner = "proton"
+notes = "Installer is an MSI wrapper; needs the VC++ runtime. Proton-GE works better than plain Wine."
+
+[[recipe]]
+match = "EpicGamesLauncher.exe"
+winetricks = ["corefonts", "vcrun2022"]
+runner = "proton"
+notes = "Launcher is Chromium-based and may need a few restarts on first run. Games with kernel anti-cheat will not run."

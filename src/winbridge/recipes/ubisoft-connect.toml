@@ -1,0 +1,5 @@
+[[recipe]]
+match = "UbisoftConnectInstaller.exe"
+winetricks = ["corefonts", "vcrun2022"]
+runner = "proton"
+notes = "Use Proton-GE. Some games need the launcher to be started once before first run."

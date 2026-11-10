@@ -1,0 +1,4 @@
+[[recipe]]
+match = "7z*.exe"
+runner = "wine"
+notes = "7-Zip needs no extra components. Prefer the native 7zip package on Linux."

@@ -1,0 +1,25 @@
+# FL Studio: WineASIO for low-latency audio. Installer and the app itself both match,
+# so a double-clicked installer or FL64.exe gets the same prefix setup.
+[[recipe]]
+match = "flstudio_win64_*.exe"
+runner = "wine"
+audio = "asio"
+notes = "FL Studio installer: system Wine + WineASIO (GE-Proton cannot load wineasio)."
+[recipe.env]
+PIPEWIRE_QUANTUM = "256/48000"
+
+[[recipe]]
+match = "flstudio_*.exe"
+runner = "wine"
+audio = "asio"
+notes = "FL Studio installer (other naming): system Wine + WineASIO."
+[recipe.env]
+PIPEWIRE_QUANTUM = "256/48000"
+
+[[recipe]]
+match = "FL64.exe"
+runner = "wine"
+audio = "asio"
+notes = "FL Studio 64-bit: choose Options > Audio settings > Device: WineASIO. Lower PIPEWIRE_QUANTUM (128/48000, 64/48000) once stable."
+[recipe.env]
+PIPEWIRE_QUANTUM = "256/48000"

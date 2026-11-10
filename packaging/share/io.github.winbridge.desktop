@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Winbridge
+GenericName=Windows Program Runner
+Comment=Run Windows programs like native apps
+Exec=winbridge gui
+Icon=winbridge
+Terminal=false
+Categories=Utility;
+Keywords=wine;proton;windows;exe;
+StartupWMClass=io.github.winbridge
