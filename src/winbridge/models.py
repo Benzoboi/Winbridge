@@ -25,6 +25,8 @@ class App:
     args: list[str] = field(default_factory=list)
     icon: str = ""               # absolute path to png, or "" for default
     env: dict[str, str] = field(default_factory=dict)
+    gamemode: bool = False       # run under gamemoderun (Feral GameMode) when installed
+    mangohud: bool = False       # MANGOHUD=1 performance overlay
 
     @property
     def prefix_path(self) -> Path:

@@ -74,7 +74,20 @@ winbridge status                           # dependency and runtime check
 winbridge adopt                            # add programs already installed in winbridge prefixes to the menu
 winbridge reg settings.reg --app <id>      # import a .reg file into an installed program (or --prefix PATH)
 winbridge gui                              # graphical app grid and setup page (also: plain `winbridge`)
+winbridge add ~/Games/Game/Game.exe        # put a program that needs no installer into the menu
+winbridge config <id> --runner wine --gamemode on --args '-windowed'   # launch options (no options: show them)
+winbridge run <id> winecfg                 # Wine tools in the app's prefix: winecfg, regedit, taskmgr, uninstaller, explorer, cmd
+winbridge run <id> ~/Downloads/patch.exe   # another program (patch, mod tool) in the app's prefix
+winbridge tricks <id> vcrun2022 d3dx9      # winetricks components into the app's prefix
+winbridge log <id>                         # path of the app's newest log
+winbridge prune [--yes]                    # list (delete) prefixes no app uses; portable games' prefixes are kept
 ```
+
+Every new prefix gets the Microsoft core fonts (`winetricks corefonts`) once, because many
+programs fail without Arial/Verdana (for example "Error loading font! (verdana.ttf)"). Switch it
+off in the GUI (Setup → Storage) or with `"core_fonts": false` in `~/.config/winbridge/settings.json`.
+In the GUI, each app's menu has **Settings…** with the same launch options, tools and components;
+after running a program without an installer, a toast offers to add it to the menu.
 
 A file counts as an installer when it is an `.msi`, when its name contains "setup" or
 "install", or when its content shows an installer (Inno Setup, NSIS, InstallShield, WiX,

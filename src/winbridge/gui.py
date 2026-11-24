@@ -404,7 +404,8 @@ class MainWindow(Adw.ApplicationWindow):
 
     def _install_actions(self) -> None:
         for name, cb in (("open-prefix", self.open_prefix), ("kill-app", self.kill_app),
-                         ("remove-app", self.remove_app), ("launch-app", self.launch)):
+                         ("remove-app", self.remove_app), ("launch-app", self.launch),
+                         ("app-settings", lambda app_id: _mod("gui_app").present_settings(self, app_id))):
             act = Gio.SimpleAction.new(name, GLib.VariantType.new("s"))
             act.connect("activate", lambda _a, v, cb=cb: cb(v.get_string()))
             self.add_action(act)
@@ -457,8 +458,8 @@ class MainWindow(Adw.ApplicationWindow):
     def _app_menu(app_id: str) -> Gio.Menu:
         menu = Gio.Menu()
         target = GLib.Variant.new_string(app_id)
-        for label, action in (("menu.open_prefix", "win.open-prefix"), ("menu.kill", "win.kill-app"),
-                              ("menu.remove", "win.remove-app")):
+        for label, action in (("menu.settings", "win.app-settings"), ("menu.open_prefix", "win.open-prefix"),
+                              ("menu.kill", "win.kill-app"), ("menu.remove", "win.remove-app")):
             item = Gio.MenuItem.new(tr(label), None)
             item.set_action_and_target_value(action, target)
             menu.append_item(item)
@@ -606,7 +607,25 @@ class MainWindow(Adw.ApplicationWindow):
             def started(proc):
                 self.toast(tr("toast.starting", name=name))
                 self.watch(proc, Path(path))
+                self.offer_add(path)
             self.work(lambda: _mod("runtime").run_exe(path), started, tr("toast.run_failed"))
+
+    def offer_add(self, path: str) -> None:
+        """A program run without installing (game folder, portable tool): offer a menu entry."""
+        rt = _mod("runtime")
+        exe = Path(path)
+        if rt._find_registered(exe) is not None or rt.containing_prefix(exe) is not None:
+            return
+        toast = Adw.Toast(title=GLib.markup_escape_text(tr("toast.offer_add", name=exe.stem)),
+                          button_label=tr("btn.add_to_menu"), timeout=10)
+
+        def add(*_a):
+            def done(app):
+                self.refresh_apps()
+                self.toast(tr("toast.added", name=app.name))
+            self.work(lambda: rt.add_portable(exe), done, tr("toast.add_failed"))
+        toast.connect("button-clicked", add)
+        self.toasts.add_toast(toast)
 
     # ---- .reg import / adopting installed programs ----
     def import_reg(self, path: str) -> None:
@@ -665,6 +684,8 @@ class MainWindow(Adw.ApplicationWindow):
         assoc.add(self.assoc_row)
         page.add(assoc)
         page.add(_mod("gui_updates").build_group(self))
+        self.storage = _mod("gui_app").StorageGroup(self)
+        page.add(self.storage.group)
         self._sync_assoc()
         return page
 
@@ -679,6 +700,7 @@ class MainWindow(Adw.ApplicationWindow):
 
     def refresh_status(self) -> None:
         self._sync_assoc()
+        self.storage.refresh()
 
         def done(deps):
             for r in self.dep_rows:

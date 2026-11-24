@@ -85,6 +85,17 @@ def set_auto_update(on: bool) -> bool:
     return save_settings(s)
 
 
+def core_fonts_enabled() -> bool:
+    """Microsoft core fonts in every new prefix (runtime.BASE_VERBS); on unless switched off."""
+    return load_settings().get("core_fonts", True) is not False
+
+
+def set_core_fonts(on: bool) -> bool:
+    s = load_settings()
+    s["core_fonts"] = bool(on)
+    return save_settings(s)
+
+
 def last_check() -> float:
     return float(load_settings()["last_check"])
 

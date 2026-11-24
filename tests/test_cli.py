@@ -66,6 +66,51 @@ class CliTests(unittest.TestCase):
         self.assertIn("No Wine runtime", err)
         self.assertTrue(self.notify.called)
 
+    def test_open_rejects_non_windows_files(self):
+        desktop = self.root / "FL Studio 21.desktop"
+        desktop.write_text("[Desktop Entry]\n")
+        plain = self.root / "game"
+        plain.write_bytes(b"MZ\x90\x00")
+        with mock.patch.object(runtime, "run_exe") as run:
+            rc, _o, err = self.run_cli("open", str(desktop))
+            self.assertEqual(rc, 2)
+            self.assertIn("not a Windows program", err)
+            run.assert_not_called()
+            rc, _o, _e = self.run_cli("open", str(plain))  # MZ header without .exe still runs
+        self.assertEqual(rc, 0)
+        run.assert_called_once()
+
+    def test_config_shows_and_changes(self):
+        models.add_app(models.App(id="g", name="G", exe="/g.exe", prefix=str(self.root / "p")))
+        with mock.patch.dict("sys.modules", {"winbridge.integration": mock.Mock()}):
+            rc, out, _e = self.run_cli("config", "g", "--runner", "wine", "--gamemode", "on",
+                                       "--args", "-windowed '-x y'", "--env", "DXVK_HUD=fps")
+        self.assertEqual(rc, 0)
+        app = models.get_app("g")
+        self.assertEqual((app.runner, app.gamemode, app.args, app.env),
+                         ("wine", True, ["-windowed", "-x y"], {"DXVK_HUD": "fps"}))
+        self.assertIn("gamemode: on", out)
+        rc, _o, _e = self.run_cli("config", "g", "--unset-env", "DXVK_HUD", "--args", "")
+        self.assertEqual((models.get_app("g").env, models.get_app("g").args), ({}, []))
+        rc, _o, err = self.run_cli("config", "g", "--env", "bad")
+        self.assertEqual(rc, 1)
+        self.assertIn("NAME=VALUE", err)
+        rc, _o, _e = self.run_cli("config", "missing")
+        self.assertEqual(rc, 2)
+
+    def test_prune(self):
+        keep = runtime.UnusedPrefix(self.root / "keep-1", 2 << 20, Path("/games/x.exe"), True)
+        drop = runtime.UnusedPrefix(self.root / "drop-1", 3 << 20, None, False)
+        with mock.patch.object(runtime, "unused_prefixes", return_value=[keep, drop]), \
+                mock.patch.object(runtime, "delete_prefix") as delete:
+            rc, out, _e = self.run_cli("prune")
+            delete.assert_not_called()
+            self.assertIn("unused  drop-1  3.0 MB", out)
+            self.assertIn("keep    keep-1", out)
+            rc, out, _e = self.run_cli("prune", "--yes")
+        delete.assert_called_once_with(drop.path)
+        self.assertIn("Freed 3.0 MB", out)
+
     def test_open_uninstaller_runs_not_installs(self):
         exe = self.root / "uninstall.exe"
         exe.write_bytes(b"MZ")

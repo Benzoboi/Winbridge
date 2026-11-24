@@ -196,6 +196,20 @@ def _progress(msg: str) -> None:
         _notify("Winbridge", msg)
 
 
+_WINDOWS_SUFFIXES = {".exe", ".msi", ".bat", ".cmd", ".com"}
+
+
+def _is_windows_program(path: Path) -> bool:
+    """Known suffix, or an MZ header (Windows programs without .exe, e.g. from some archives)."""
+    if path.suffix.lower() in _WINDOWS_SUFFIXES:
+        return True
+    try:
+        with path.open("rb") as f:
+            return f.read(2) == b"MZ"
+    except OSError:
+        return False
+
+
 def _cmd_open(args: argparse.Namespace) -> int:
     from . import runtime
 
@@ -207,6 +221,10 @@ def _cmd_open(args: argparse.Namespace) -> int:
     path = path.resolve()
     if path.suffix.lower() == ".reg":
         return _open_reg(path)
+    if not _is_windows_program(path):
+        print(f"winbridge: not a Windows program: {path}", file=sys.stderr)
+        _notify(tr("notify.not_windows", name=path.name), error=True)
+        return 2
 
     handled = _ensure_ready(open_path=path)
     if handled is not None:
@@ -353,6 +371,146 @@ def _cmd_reg(args: argparse.Namespace) -> int:
     return 2
 
 
+def _get_app(app_id: str) -> models.App | None:
+    app = models.get_app(app_id)
+    if app is None:
+        print(f"unknown app: {app_id} (see `winbridge list`)", file=sys.stderr)
+    return app
+
+
+def _cmd_add(args: argparse.Namespace) -> int:
+    from . import runtime
+
+    path = Path(args.file).expanduser()
+    if not path.is_file() or not _is_windows_program(path):
+        print(f"not a Windows program: {path}", file=sys.stderr)
+        return 2
+    app = runtime.add_portable(path, name=args.name, progress=print)
+    print(f"added: {app.name} ({app.id})")
+    return 0
+
+
+def _parse_env(items: list[str]) -> dict[str, str]:
+    env: dict[str, str] = {}
+    for item in items:
+        key, sep, val = item.partition("=")
+        if not sep or not key or not key.replace("_", "a").isalnum():
+            raise ValueError(f"expected NAME=VALUE, got {item!r}")
+        env[key] = val
+    return env
+
+
+def _cmd_config(args: argparse.Namespace) -> int:
+    import shlex
+
+    from . import runtime
+
+    app = _get_app(args.id)
+    if app is None:
+        return 2
+    changes: dict[str, object] = {}
+    if args.name:
+        changes["name"] = args.name
+    if args.runner:
+        changes["runner"] = args.runner
+    if args.args is not None:
+        changes["args"] = shlex.split(args.args)
+    if args.gamemode:
+        changes["gamemode"] = args.gamemode == "on"
+    if args.mangohud:
+        changes["mangohud"] = args.mangohud == "on"
+    if args.env or args.unset_env:
+        env = dict(app.env)
+        env.update(_parse_env(args.env or []))
+        for key in args.unset_env or []:
+            env.pop(key, None)
+        changes["env"] = env
+    if changes:
+        app = runtime.update_app(app.id, **changes)
+    print(f"id:       {app.id}\nname:     {app.name}\nexe:      {app.exe}\nprefix:   {app.prefix}")
+    print(f"runner:   {app.runner}\nargs:     {shlex.join(app.args)}")
+    print(f"gamemode: {'on' if app.gamemode else 'off'}\nmangohud: {'on' if app.mangohud else 'off'}")
+    for k, v in sorted(app.env.items()):
+        print(f"env:      {k}={v}")
+    return 0
+
+
+def _cmd_run(args: argparse.Namespace) -> int:
+    from . import runtime
+
+    app = _get_app(args.id)
+    if app is None:
+        return 2
+    if args.program in runtime.TOOLS:
+        runtime.run_tool(app, args.program)
+        return 0
+    proc = runtime.run_in_prefix(app, args.program, args.args)
+    _report_quick_failure(proc, Path(args.program))
+    return 0
+
+
+def _cmd_tricks(args: argparse.Namespace) -> int:
+    from . import runtime
+
+    app = _get_app(args.id)
+    if app is None:
+        return 2
+    failed = runtime.install_verbs(app, args.verbs, progress=print)
+    if failed:
+        print(f"winetricks failed: {' '.join(failed)} (log: {paths.LOG_DIR})", file=sys.stderr)
+        return 1
+    print("done")
+    return 0
+
+
+def _cmd_log(args: argparse.Namespace) -> int:
+    from . import runtime
+
+    app = _get_app(args.id)
+    if app is None:
+        return 2
+    log_path = runtime.latest_app_log(app)
+    if log_path is None:
+        print("no log yet", file=sys.stderr)
+        return 1
+    print(log_path)
+    return 0
+
+
+def _human(size: int) -> str:
+    for unit in ("B", "KB", "MB", "GB"):
+        if size < 1024 or unit == "GB":
+            return f"{size:.0f} {unit}" if unit == "B" else f"{size:.1f} {unit}"
+        size /= 1024
+    return str(size)
+
+
+def _cmd_prune(args: argparse.Namespace) -> int:
+    from . import runtime
+
+    unused = runtime.unused_prefixes()
+    if not unused:
+        print("No unused prefixes.")
+        return 0
+    freed = 0
+    for u in unused:
+        if not u.removable:
+            print(f"keep    {u.path.name}  {_human(u.size)}  used by {u.source}  (`winbridge add` puts it in the menu)")
+            continue
+        what = f"was {u.source}" if u.source else "no program"
+        if args.yes:
+            runtime.delete_prefix(u.path)
+            freed += u.size
+            print(f"deleted {u.path.name}  {_human(u.size)}  ({what})")
+        else:
+            print(f"unused  {u.path.name}  {_human(u.size)}  ({what})")
+    if args.yes:
+        print(f"Freed {_human(freed)}.")
+    elif any(u.removable for u in unused):
+        print("Delete the unused ones with `winbridge prune --yes` (saved games in them are lost).")
+    return 0
+
+
 def _cmd_uninstall(args: argparse.Namespace) -> int:
     from . import integration, runtime
 
@@ -422,6 +580,42 @@ def build_parser() -> argparse.ArgumentParser:
     target.add_argument("--app", metavar="ID", help="app id (see `winbridge list`)")
     target.add_argument("--prefix", metavar="PATH", help="existing Wine prefix directory")
     s.set_defaults(fn=_cmd_reg)
+
+    s = sub.add_parser("add", help="add a program that needs no installer (game folder, portable tool) to the menu")
+    s.add_argument("file")
+    s.add_argument("--name", help="menu name (default: from the exe's version info)")
+    s.set_defaults(fn=_cmd_add)
+
+    s = sub.add_parser("config", help="show or change an app's launch options")
+    s.add_argument("id")
+    s.add_argument("--name")
+    s.add_argument("--runner", choices=("auto", "proton", "wine"))
+    s.add_argument("--args", metavar="'ARGS'", help="command line arguments, shell quoted; '' clears them")
+    s.add_argument("--gamemode", choices=("on", "off"))
+    s.add_argument("--mangohud", choices=("on", "off"))
+    s.add_argument("--env", action="append", metavar="NAME=VALUE")
+    s.add_argument("--unset-env", action="append", metavar="NAME")
+    s.set_defaults(fn=_cmd_config)
+
+    s = sub.add_parser("run", help="run another exe, or a Wine tool (winecfg, regedit, taskmgr, uninstaller, "
+                                   "explorer, cmd), in an app's prefix")
+    s.add_argument("id")
+    s.add_argument("program")
+    s.add_argument("args", nargs=argparse.REMAINDER)
+    s.set_defaults(fn=_cmd_run)
+
+    s = sub.add_parser("tricks", help="install winetricks components into an app's prefix")
+    s.add_argument("id")
+    s.add_argument("verbs", nargs="+", metavar="VERB")
+    s.set_defaults(fn=_cmd_tricks)
+
+    s = sub.add_parser("log", help="print the path of an app's newest log")
+    s.add_argument("id")
+    s.set_defaults(fn=_cmd_log)
+
+    s = sub.add_parser("prune", help="list (or with --yes delete) prefixes no app uses")
+    s.add_argument("--yes", action="store_true")
+    s.set_defaults(fn=_cmd_prune)
 
     s = sub.add_parser("uninstall", help="remove all winbridge user data")
     s.add_argument("--yes", action="store_true")

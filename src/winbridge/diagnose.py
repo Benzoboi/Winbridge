@@ -230,6 +230,9 @@ _DX_RE = re.compile(r"^(d3dx\d+(_\d+)?|d3dx1\d_\d+|d3dcompiler_\d+|xinput1_\d|xa
                     r"xapofx1_\d|xactengine\d_\d)\.dll$")
 
 
+_ROBLOX_RE = re.compile(r"^roblox(player|studio)", re.I)
+
+
 def _strip_command_lines(text: str) -> str:
     """runtime writes '$ argv' first; paths in it must not count as evidence."""
     return "\n".join(line for line in text.splitlines() if not line.startswith("$ "))
@@ -271,6 +274,8 @@ def diagnose(exe: str | Path | None, exit_code: int | None, log_tail: str = "") 
     text = _strip_command_lines(log_tail or "")
     failed = exit_code is not None
 
+    if exe_path is not None and _ROBLOX_RE.search(exe_path.name):
+        return _make("roblox", program=program)
     engine = _anticheat_in_text(text)
     if engine is None and failed and exe_path is not None:
         engine = _anticheat_in_dirs(exe_path) or _anticheat_in_exe(exe_path)

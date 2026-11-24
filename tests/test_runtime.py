@@ -89,6 +89,7 @@ class TmpPaths(unittest.TestCase):
                 ICONS_DIR=data_home / "icons" / "hicolor" / "256x256" / "apps",
             ),
             mock.patch.dict(os.environ, {}, clear=False),
+            mock.patch.object(runtime, "BASE_VERBS", ()),  # TestBaseFonts turns it back on
         ]
         for p in self.patches:
             p.start()
@@ -801,3 +802,243 @@ class TestImportRegedits(TmpPaths):
             runtime._import_regedits(edits, prefix, self._ctx(prefix))
             runtime._import_regedits(edits, prefix, self._ctx(prefix))
         self.assertEqual(run.call_count, 2)
+
+
+# --------------------------------------------------------------------------- base fonts, per-app tools
+
+class FakeIntegration(TmpPaths):
+    """_register needs icons + integration; fake both."""
+
+    def setUp(self):
+        super().setUp()
+        icons = types.ModuleType("winbridge.icons")
+        icons.extract_icon = lambda exe, out: False
+        integ = types.ModuleType("winbridge.integration")
+        self.entries: list[App] = []
+        integ.write_app_entry = lambda app: self.entries.append(app)
+        integ.remove_app_entry = lambda app_id: None
+        p = mock.patch.dict(sys.modules, {"winbridge.icons": icons, "winbridge.integration": integ})
+        p.start()
+        self.addCleanup(p.stop)
+        self.exe = self.root / "games" / "Cool Game" / "Cool Game.exe"
+        self.exe.parent.mkdir(parents=True)
+        self.exe.write_bytes(b"MZ")
+
+
+class TestBaseFonts(TmpPaths):
+    def setUp(self):
+        super().setUp()
+        self.exe = self.root / "dl" / "tool.exe"
+        self.exe.parent.mkdir(parents=True)
+        self.exe.write_bytes(b"MZ")
+        for p in (mock.patch.object(runtime, "BASE_VERBS", ("corefonts",)),
+                  mock.patch.object(runtime, "_base_enabled", return_value=True)):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def run_once(self, rc: int = 0) -> list[list[str]]:
+        runs: list[list[str]] = []
+
+        def fake_run(argv, **kw):
+            runs.append(argv)
+            return mock.Mock(returncode=rc)
+
+        with self.fake_recipes(None), no_runtime() as m, \
+                self.which({"wine": "/usr/bin/wine", "winetricks": "/usr/bin/winetricks"}), \
+                mock.patch.object(runtime.subprocess, "run", side_effect=fake_run), \
+                mock.patch.object(runtime.subprocess, "Popen", return_value=mock.Mock()):
+            m["find_umu"].return_value = None
+            m["latest_proton"].return_value = None
+            runtime.run_exe(self.exe)
+        return runs
+
+    def test_installed_once(self):
+        self.assertEqual(self.run_once(), [["/usr/bin/winetricks", "-q", "corefonts"]])
+        prefix = runtime.prefix_for_exe(self.exe)
+        self.assertEqual((prefix / runtime.BASE_MARKER).read_text().split(), ["corefonts"])
+        self.assertEqual(self.run_once(), [])
+
+    def test_failure_waits_a_day(self):
+        self.assertEqual(len(self.run_once(rc=1)), 1)
+        self.assertEqual(self.run_once(rc=0), [])  # failed marker is fresh: no retry yet
+        failed = runtime.prefix_for_exe(self.exe) / (runtime.BASE_MARKER + "-failed")
+        old = failed.stat().st_mtime - runtime.BASE_RETRY_SECONDS - 1
+        os.utime(failed, (old, old))
+        self.assertEqual(len(self.run_once(rc=0)), 1)
+        self.assertFalse(failed.exists())
+
+    def test_switched_off(self):
+        with mock.patch.object(runtime, "_base_enabled", return_value=False):
+            self.assertEqual(self.run_once(), [])
+
+    def test_records_source_of_plain_run(self):
+        self.run_once()
+        self.assertEqual(runtime.prefix_source(runtime.prefix_for_exe(self.exe)), self.exe)
+
+
+class TestLaunchOptions(TmpPaths):
+    def setUp(self):
+        super().setUp()
+        self.exe = self.root / "g" / "game.exe"
+        self.exe.parent.mkdir(parents=True)
+        self.exe.write_bytes(b"MZ")
+        self.prefix = self.root / "pfx"
+        self.proton = paths.RUNTIMES_DIR / "proton-ge" / "GE-Proton10-1"
+
+    def build(self, app: App, which: dict[str, str]):
+        with self.fake_recipes(None), \
+                mock.patch.object(runtime, "find_umu", return_value=Path("/u/umu-run")), \
+                mock.patch.object(runtime, "latest_proton", return_value=self.proton), \
+                self.which(which):
+            return runtime.build_command(app)
+
+    def test_auto_keeps_wine_prefix_on_wine(self):
+        self.prefix.mkdir()
+        (self.prefix / "system.reg").write_text("")
+        app = App(id="g", name="G", exe=str(self.exe), prefix=str(self.prefix))
+        argv, _env = self.build(app, {"wine": "/usr/bin/wine"})
+        self.assertEqual(argv[0], "/usr/bin/wine")
+        (self.prefix / "config_info").write_text("")
+        self.assertEqual(runtime.prefix_runner(self.prefix), "proton")
+        argv, _env = self.build(app, {"wine": "/usr/bin/wine"})
+        self.assertEqual(argv[0], "/u/umu-run")
+
+    def test_gamemode_and_mangohud(self):
+        app = App(id="g", name="G", exe=str(self.exe), prefix=str(self.prefix), gamemode=True, mangohud=True)
+        argv, env = self.build(app, {"gamemoderun": "/usr/bin/gamemoderun"})
+        self.assertEqual(argv[:2], ["/usr/bin/gamemoderun", "/u/umu-run"])
+        self.assertEqual(env["MANGOHUD"], "1")
+        argv, _env = self.build(app, {})  # gamemode not installed: just run
+        self.assertEqual(argv[0], "/u/umu-run")
+
+    def test_old_registry_entries_load(self):
+        paths.DATA_DIR.mkdir(parents=True)
+        paths.APPS_FILE.write_text(json.dumps({"apps": [
+            {"id": "a", "name": "A", "exe": "/a.exe", "prefix": "/p", "runner": "auto", "args": [],
+             "icon": "", "env": {}}]}))
+        app = models.get_app("a")
+        self.assertFalse(app.gamemode)
+        self.assertFalse(app.mangohud)
+
+
+class TestAppTools(FakeIntegration):
+    def setUp(self):
+        super().setUp()
+        self.app = App(id="cool", name="Cool", exe=str(self.exe), prefix=str(self.root / "pfx"))
+        models.add_app(self.app)
+
+    def test_run_tool(self):
+        proton = paths.RUNTIMES_DIR / "proton-ge" / "GE-Proton10-1"
+        with self.fake_recipes(None), \
+                mock.patch.object(runtime, "find_umu", return_value=Path("/u/umu-run")), \
+                mock.patch.object(runtime, "latest_proton", return_value=proton), \
+                mock.patch.object(runtime.subprocess, "Popen", return_value=mock.Mock()) as popen:
+            runtime.run_tool(self.app, "winecfg")
+        self.assertEqual(popen.call_args.args[0], ["/u/umu-run", "c:\\windows\\system32\\winecfg.exe"])
+        self.assertEqual(popen.call_args.kwargs["env"]["WINEPREFIX"], self.app.prefix)
+        with self.fake_recipes(None), no_runtime() as m, self.which({"wine": "/usr/bin/wine"}), \
+                mock.patch.object(runtime.subprocess, "Popen", return_value=mock.Mock()) as popen:
+            m["find_umu"].return_value = None
+            m["latest_proton"].return_value = None
+            runtime.run_tool(self.app, "regedit")
+        self.assertEqual(popen.call_args.args[0], ["/usr/bin/wine", "regedit"])
+        with self.assertRaises(ValueError):
+            runtime.run_tool(self.app, "rm")
+
+    def test_run_in_prefix_uses_app_prefix(self):
+        other = self.exe.with_name("patch.exe")
+        other.write_bytes(b"MZ")
+        with self.fake_recipes(None), no_runtime() as m, self.which({"wine": "/usr/bin/wine"}), \
+                mock.patch.object(runtime.subprocess, "Popen", return_value=mock.Mock()) as popen:
+            m["find_umu"].return_value = None
+            m["latest_proton"].return_value = None
+            runtime.run_in_prefix(self.app, other, ["-x"])
+        self.assertEqual(popen.call_args.args[0], ["/usr/bin/wine", str(other), "-x"])
+        self.assertEqual(popen.call_args.kwargs["env"]["WINEPREFIX"], self.app.prefix)
+
+    def test_install_verbs(self):
+        rec = types.ModuleType("winbridge.recipes")
+        rec.Recipe = lambda match, winetricks: types.SimpleNamespace(match=match, winetricks=winetricks)
+        rec.find_recipe = lambda exe: None
+        rec.recipe_env = lambda r: {}
+
+        def apply_recipe(r, prefix, run):
+            for v in r.winetricks:
+                run(prefix, [v])
+        rec.apply_recipe = apply_recipe
+        runs: list[list[str]] = []
+
+        def fake_run(argv, **kw):
+            runs.append(argv)
+            return mock.Mock(returncode=1 if "d3dx9" in argv else 0)
+
+        with mock.patch.dict(sys.modules, {"winbridge.recipes": rec}), no_runtime() as m, \
+                self.which({"wine": "/usr/bin/wine", "winetricks": "/usr/bin/winetricks"}), \
+                mock.patch.object(runtime.subprocess, "run", side_effect=fake_run):
+            m["find_umu"].return_value = None
+            m["latest_proton"].return_value = None
+            self.assertEqual(runtime.install_verbs(self.app, ["vcrun2022", "d3dx9"]), ["d3dx9"])
+            with self.assertRaises(ValueError):
+                runtime.install_verbs(self.app, ["--force"])
+        self.assertEqual(runs, [["/usr/bin/winetricks", "-q", "vcrun2022"], ["/usr/bin/winetricks", "-q", "d3dx9"]])
+
+    def test_update_app(self):
+        app = runtime.update_app("cool", runner="wine", gamemode=True, args=["-a"], name="Cooler")
+        self.assertEqual((app.runner, app.gamemode, app.args, app.name), ("wine", True, ["-a"], "Cooler"))
+        self.assertEqual(models.get_app("cool").runner, "wine")
+        self.assertEqual(self.entries[-1].name, "Cooler")
+        with self.assertRaises(ValueError):
+            runtime.update_app("cool", runner="dos")
+        with self.assertRaises(ValueError):
+            runtime.update_app("cool", prefix="/etc")
+        with self.assertRaises(KeyError):
+            runtime.update_app("nope", runner="wine")
+
+
+class TestPortableAndUnused(FakeIntegration):
+    def test_add_portable(self):
+        with mock.patch.dict(sys.modules, {"winbridge.adopt": types.SimpleNamespace(_nice_name=lambda e: "Cool Game")}):
+            app = runtime.add_portable(self.exe)
+            self.assertEqual(runtime.add_portable(self.exe).id, app.id)  # second call: same app
+        self.assertEqual(app.name, "Cool Game")
+        self.assertEqual(Path(app.prefix), runtime.prefix_for_exe(self.exe))
+        self.assertEqual(runtime.prefix_source(Path(app.prefix)), self.exe)
+        self.assertEqual([a.id for a in self.entries], [app.id])
+
+    def test_logged_exes(self):
+        line = "$ /x/umu-run /home/u/Down loads/My Game/My Game.exe -w"
+        self.assertEqual(list(runtime._logged_exes(line)),
+                         [Path("/x/umu-run /home/u/Down loads/My Game/My Game.exe"),
+                          Path("/home/u/Down loads/My Game/My Game.exe")])
+
+    def test_unused_prefixes(self):
+        used = paths.PREFIXES_DIR / "used-1"
+        portable = runtime.prefix_for_exe(self.exe)
+        gone_exe = self.root / "old" / "Gone.exe"
+        gone = runtime.prefix_for_exe(gone_exe)
+        logged = runtime.prefix_for_exe(self.root / "Some Dir" / "Run Me.exe")
+        for p in (used, portable, gone, logged, paths.PREFIXES_DIR / "empty-2"):
+            (p / "drive_c").mkdir(parents=True)
+            (p / "drive_c" / "f").write_bytes(b"x" * 5000)
+        models.add_app(App(id="u", name="U", exe="/u.exe", prefix=str(used)))
+        runtime._record_source(portable, self.exe)
+        runtime._record_source(gone, gone_exe)
+        paths.LOG_DIR.mkdir(parents=True, exist_ok=True)
+        (paths.LOG_DIR / "run-me-20260101-000000-abc.log").write_text(
+            f"$ /usr/bin/wine {self.root}/Some Dir/Run Me.exe\nmore\n")
+        found = {u.path.name: u for u in runtime.unused_prefixes()}
+        self.assertEqual(set(found), {portable.name, gone.name, logged.name, "empty-2"})
+        self.assertFalse(found[portable.name].removable)
+        self.assertTrue(found[gone.name].removable)
+        self.assertEqual(found[logged.name].source, self.root / "Some Dir" / "Run Me.exe")
+        self.assertIsNone(found["empty-2"].source)
+        self.assertGreater(found["empty-2"].size, 4000)
+
+        with mock.patch.object(runtime, "kill_prefix"):
+            runtime.delete_prefix(gone)
+            with self.assertRaises(ValueError):
+                runtime.delete_prefix(used)
+            with self.assertRaises(ValueError):
+                runtime.delete_prefix(self.root / "games")
+        self.assertFalse(gone.exists())
+        self.assertTrue(used.exists())

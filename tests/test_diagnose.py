@@ -95,6 +95,11 @@ class DiagnoseTests(Base):
         self.assertIsNone(diagnose.diagnose(exe, 0, "wine: Unhandled page fault"))
         self.assertIsNone(diagnose.diagnose(exe, None, "some harmless output"))
 
+    def test_roblox_points_to_sober(self):
+        self.assertEqual(self.kind(Path("/d/RobloxPlayerInstaller.exe"), None), "roblox")
+        self.assertEqual(self.kind(Path("/d/RobloxPlayerBeta.exe"), 1), "roblox")
+        self.assertIsNone(self.kind(Path("/d/RobloxPlayerBeta.exe"), 0))
+
     def test_anticheat_from_log(self):
         exe = self.exe()
         self.assertEqual(self.kind(exe, 1, "Loading EasyAntiCheat_EOS.sys"), "anticheat")

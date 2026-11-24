@@ -21,7 +21,7 @@ import threading
 import time
 import urllib.request
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from collections.abc import Callable, Iterable
 from typing import Any
@@ -44,6 +44,23 @@ BASE_DLLOVERRIDES = {"winemenubuilder.exe": "d"}
 # Windows-side paths for umu: a bare "msiexec" would be resolved against umu-run's cwd.
 UMU_MSIEXEC = "c:\\windows\\system32\\msiexec.exe"
 UMU_CMD = "c:\\windows\\system32\\cmd.exe"
+
+# Installed into every prefix once: many programs hard-code verdana.ttf/arial.ttf (MTA:SA, launchers)
+# and show only a cryptic "Error loading font" without them. Setting `core_fonts` turns it off.
+BASE_VERBS: tuple[str, ...] = ("corefonts",)
+BASE_MARKER = ".winbridge-base"
+BASE_RETRY_SECONDS = 24 * 3600
+# Plain exe runs record their exe here, so unused prefixes can tell portable games from leftovers.
+SOURCE_FILE = ".winbridge-source"
+# Wine's own tools, run by Windows path (umu resolves bare names against its cwd).
+TOOLS = {
+    "winecfg": "c:\\windows\\system32\\winecfg.exe",
+    "regedit": "c:\\windows\\regedit.exe",
+    "taskmgr": "c:\\windows\\system32\\taskmgr.exe",
+    "uninstaller": "c:\\windows\\system32\\uninstaller.exe",
+    "explorer": "c:\\windows\\explorer.exe",
+    "cmd": UMU_CMD,
+}
 
 PREFIX_INIT_TIMEOUT = 900
 INSTALLER_TIMEOUT = 6 * 3600
@@ -506,6 +523,18 @@ def _prefix_initialized(prefix: Path) -> bool:
     return (prefix / "system.reg").is_file() or (prefix / "pfx" / "system.reg").is_file()
 
 
+def prefix_runner(prefix: Path) -> str | None:
+    """Which runner built an existing prefix: "proton" (umu/Proton layout), "wine", or None (new).
+
+    Running the other one in it upgrades or rewrites the prefix, so "auto" sticks to its builder.
+    """
+    if (prefix / "config_info").is_file() or (prefix / "pfx").exists():
+        return "proton"
+    if (prefix / "system.reg").is_file():
+        return "wine"
+    return None
+
+
 def _within(child: Path, parent: Path) -> bool:
     try:
         c, p = os.path.realpath(child), os.path.realpath(parent)
@@ -641,6 +670,7 @@ class _Ctx:
     proton: Path | None = None
     wine: str | None = None
     asio: bool = False        # WineASIO env applied; launch under pw-jack
+    wrap: list[str] = field(default_factory=list)  # e.g. gamemoderun, in front of everything
 
 
 def _merge_overrides(*sources: dict[str, str] | str | None) -> str:
@@ -691,6 +721,8 @@ def _make_ctx(app: App | None, exe: Path, recipe: Any, prefix: Path | None = Non
     recipe_runner = str(getattr(recipe, "runner", "") or "").lower()
     if requested == "auto" and recipe_runner in ("proton", "wine"):
         requested = recipe_runner
+    if requested == "auto" and prefix_runner(prefix) == "wine":
+        requested = "wine"
     # An explicit proton app or a Proton-layout prefix (pfx/) cannot take system Wine's wineasio.
     asio = (_mod("audio").wants_asio(recipe) and (app is None or app.runner != "proton")
             and not (prefix / "pfx").is_dir())
@@ -734,6 +766,11 @@ def _make_ctx(app: App | None, exe: Path, recipe: Any, prefix: Path | None = Non
     env["WINEPREFIX"] = str(prefix)
     if asio and ctx.mode == "wine":
         ctx.asio = _mod("audio").apply_env(env)
+    if app is not None:
+        if app.gamemode and shutil.which("gamemoderun"):
+            ctx.wrap = [shutil.which("gamemoderun") or "gamemoderun"]
+        if app.mangohud:
+            env["MANGOHUD"] = "1"  # Vulkan layer: covers DXVK/VKD3D games, also inside pressure-vessel
     return ctx
 
 
@@ -741,7 +778,7 @@ def _argv(ctx: _Ctx, exe: Path, args: Iterable[str]) -> list[str]:
     suffix = exe.suffix.lower()
     extra = [str(a) for a in args]
     if ctx.mode == "proton":
-        head = [str(ctx.umu)]
+        head = [*ctx.wrap, str(ctx.umu)]
         if suffix == ".msi":
             return head + [UMU_MSIEXEC, "/i", _to_windows_path(exe), *extra]
         if suffix in (".bat", ".cmd"):
@@ -749,7 +786,7 @@ def _argv(ctx: _Ctx, exe: Path, args: Iterable[str]) -> list[str]:
         if suffix == ".reg":
             return head + ["regedit", "/S", _to_windows_path(exe), *extra]
         return head + [str(exe), *extra]
-    head = [*(_mod("audio").launch_wrapper() if ctx.asio else []), str(ctx.wine)]
+    head = [*ctx.wrap, *(_mod("audio").launch_wrapper() if ctx.asio else []), str(ctx.wine)]
     if suffix == ".msi":
         return head + ["msiexec", "/i", _to_windows_path(exe), *extra]
     if suffix in (".bat", ".cmd"):
@@ -815,24 +852,31 @@ def run_exe(exe: str | Path, args: Iterable[str] = (), app: App | None = None, w
     recipe = _find_recipe(exe_path)
     _ensure_asio(recipe, progress)
     ctx = _make_ctx(app, exe_path, recipe)
+    if app is None and containing_prefix(exe_path) is None:
+        _record_source(ctx.prefix, exe_path)
+    _apply_base(ctx, progress)
     _apply_recipe(recipe, ctx.prefix, ctx, progress)
     _register_asio(ctx, progress)
-    argv = _argv(ctx, exe_path, args)
-    with _open_log(app.id if app else exe_path.stem) as logf:
+    proc = _spawn(_argv(ctx, exe_path, args), ctx, exe_path.parent, app.id if app else exe_path.stem, wait)
+    if ctx.asio:
+        _mod("audio").start_linker(proc.pid, ctx.env)
+    if wait:
+        return proc.wait()
+    return proc
+
+
+def _spawn(argv: list[str], ctx: _Ctx, cwd: Path, key: str, wait: bool = False) -> subprocess.Popen:
+    with _open_log(key) as logf:
         logf.write(("$ " + " ".join(argv) + "\n").encode("utf-8", "replace"))
         logf.flush()
         proc = subprocess.Popen(
-            argv, env=ctx.env, cwd=str(exe_path.parent), stdin=subprocess.DEVNULL,
+            argv, env=ctx.env, cwd=str(cwd), stdin=subprocess.DEVNULL,
             stdout=logf, stderr=subprocess.STDOUT, close_fds=True, start_new_session=not wait,
         )
     try:
         proc.log_path = logf.winbridge_path  # lets callers (diagnose) read why a launch failed
     except AttributeError:
         pass
-    if ctx.asio:
-        _mod("audio").start_linker(proc.pid, ctx.env)
-    if wait:
-        return proc.wait()
     return proc
 
 
@@ -1048,6 +1092,7 @@ def install_exe(installer: str | Path, progress: Progress = print) -> list[App]:
     _ensure_asio(recipe, progress)
     ctx = _make_ctx(None, installer, recipe, prefix=prefix)
     _init_prefix(ctx, progress)
+    _apply_base(ctx, progress)
     _apply_recipe(recipe, prefix, ctx, progress)
     _register_asio(ctx, progress)
 
@@ -1093,6 +1138,257 @@ def delete_app(app_id: str, purge_prefix: bool = True) -> None:
         log.warning("not deleting prefix outside %s: %s", paths.PREFIXES_DIR, prefix)
         return
     kill_prefix(app)
+    with _prefix_lock(prefix):
+        shutil.rmtree(prefix, ignore_errors=True)
+
+
+# --------------------------------------------------------------------------- base fonts
+
+def _base_enabled() -> bool:
+    try:
+        return _mod("updater").core_fonts_enabled()
+    except Exception:
+        return True
+
+
+def _base_done(prefix: Path) -> set[str]:
+    try:
+        return set((prefix / BASE_MARKER).read_text(encoding="utf-8").split())
+    except OSError:
+        return set()
+
+
+def _apply_base(ctx: _Ctx, progress: Progress) -> None:
+    """Install BASE_VERBS once per prefix. Offline or failing: retried a day later, never fatal."""
+    if not BASE_VERBS or not _base_enabled():
+        return
+    prefix = ctx.prefix
+    missing = [v for v in BASE_VERBS if v not in _base_done(prefix)]
+    if not missing:
+        return
+    failed = prefix / (BASE_MARKER + "-failed")
+    try:
+        if time.time() - failed.stat().st_mtime < BASE_RETRY_SECONDS:
+            return
+    except OSError:
+        pass
+    with _prefix_lock(prefix):
+        progress("Installing Windows fonts (one time, about a minute)")
+        prefix.mkdir(parents=True, exist_ok=True)
+        run = _winetricks_runner(ctx, prefix)
+        done = _base_done(prefix) | {v for v in missing if run([v])}
+        (prefix / BASE_MARKER).write_text("\n".join(sorted(done)) + "\n", encoding="utf-8")
+        if set(BASE_VERBS) <= done:
+            failed.unlink(missing_ok=True)
+        else:
+            failed.touch()
+
+
+# --------------------------------------------------------------------------- per-app tools
+
+def _app_ctx(app: App) -> _Ctx:
+    """Context of an app's own launch (runner, ASIO, env), for running other things in its prefix."""
+    exe = Path(app.exe)
+    return _make_ctx(app, exe, _find_recipe(exe))
+
+
+def run_tool(app: App, tool: str) -> subprocess.Popen:
+    """Start one of Wine's tools (TOOLS) in the app's prefix, detached."""
+    if tool not in TOOLS:
+        raise ValueError(f"unknown tool: {tool}")
+    ctx = _app_ctx(app)
+    ctx.wrap = []
+    if ctx.mode == "proton":
+        argv = [str(ctx.umu), TOOLS[tool]]
+    else:
+        argv = [str(ctx.wine), TOOLS[tool].rsplit("\\", 1)[-1].removesuffix(".exe")]
+    return _spawn(argv, ctx, ctx.prefix if ctx.prefix.is_dir() else paths.HOME, f"{tool}-{app.id}")
+
+
+def run_in_prefix(app: App, exe: str | Path, args: Iterable[str] = ()) -> subprocess.Popen:
+    """Run another program (a patch, a mod tool, a second launcher) in the app's prefix with its settings."""
+    exe = Path(os.path.abspath(Path(exe).expanduser()))
+    if not exe.is_file():
+        raise FileNotFoundError(str(exe))
+    return run_exe(exe, args, app=replace(app, exe=str(exe), args=[]))  # type: ignore[return-value]
+
+
+def install_verbs(app: App, verbs: Iterable[str], progress: Progress = lambda _m: None) -> list[str]:
+    """winetricks verbs into the app's prefix (recorded like recipe verbs). Returns the failed ones."""
+    verbs = [str(v) for v in verbs]
+    bad = [v for v in verbs if not _VERB_RE.match(v)]
+    if bad:
+        raise ValueError(f"invalid winetricks verbs: {' '.join(bad)}")
+    ctx = _app_ctx(app)
+    rec = _mod("recipes")
+    failed: list[str] = []
+
+    def run(prefix: Path, vs: list[str]) -> bool:
+        ok = _winetricks_runner(ctx, prefix)(vs)
+        if not ok:
+            failed.extend(vs)
+        return ok
+
+    with _prefix_lock(ctx.prefix):
+        progress(f"winetricks {' '.join(verbs)}")
+        ctx.prefix.mkdir(parents=True, exist_ok=True)
+        rec.apply_recipe(rec.Recipe(match=app.id, winetricks=verbs), ctx.prefix, run)
+    return failed
+
+
+def update_app(app_id: str, **changes: Any) -> App:
+    """Change stored launch options (runner, args, env, gamemode, mangohud, name)."""
+    allowed = {"name", "runner", "args", "env", "gamemode", "mangohud"}
+    unknown = set(changes) - allowed
+    if unknown:
+        raise ValueError(f"cannot change: {', '.join(sorted(unknown))}")
+    if changes.get("runner", "auto") not in ("auto", "proton", "wine"):
+        raise ValueError(f"unknown runner: {changes['runner']}")
+    with _registry_lock, models.registry_lock():
+        app = models.get_app(app_id)
+        if app is None:
+            raise KeyError(f"unknown app: {app_id}")
+        app = replace(app, **changes)
+        models.add_app(app)
+    if "name" in changes:
+        try:
+            _mod("integration").write_app_entry(app)
+        except Exception:
+            log.exception("desktop entry failed for %s", app.id)
+    return app
+
+
+def latest_app_log(app: App) -> Path | None:
+    return _mod("diagnose").latest_log(app.id)
+
+
+# --------------------------------------------------------------------------- portable programs
+
+def _record_source(prefix: Path, exe: Path) -> None:
+    try:
+        prefix.mkdir(parents=True, exist_ok=True)
+        (prefix / SOURCE_FILE).write_text(str(exe) + "\n", encoding="utf-8")
+    except OSError as e:
+        log.warning("could not record source of %s: %s", prefix, e)
+
+
+def prefix_source(prefix: Path) -> Path | None:
+    """The exe a plain-run prefix belongs to: its SOURCE_FILE, else found in old run logs."""
+    try:
+        text = (prefix / SOURCE_FILE).read_text(encoding="utf-8").strip()
+        if text:
+            return Path(text)
+    except OSError:
+        pass
+    return _source_from_logs(prefix)
+
+
+_LOGGED_EXE_END_RE = re.compile(r"\.(?:exe|bat|cmd)(?= |$)", re.I)
+
+
+def _logged_exes(line: str) -> Iterable[Path]:
+    """Host exe paths in a logged argv line. Paths may contain spaces, so try every ' /' start."""
+    for start in (i + 1 for i in range(len(line) - 1) if line[i] == " " and line[i + 1] == "/"):
+        m = _LOGGED_EXE_END_RE.search(line, start)
+        if m:
+            yield Path(line[start:m.end()])
+
+
+def _source_from_logs(prefix: Path) -> Path | None:
+    """Older runs left no SOURCE_FILE; their logs start with the argv, and prefix_for_exe is a pure
+    function of the exe's directory, so a logged exe matches only if it maps to this exact prefix."""
+    try:
+        logs = sorted(paths.LOG_DIR.glob("*.log"), key=lambda p: p.stat().st_mtime, reverse=True)
+    except OSError:
+        return None
+    for lg in logs:
+        try:
+            with lg.open("rb") as f:
+                first = f.readline(8192).decode("utf-8", "replace").rstrip("\n")
+        except OSError:
+            continue
+        if not first.startswith("$ "):
+            continue
+        for exe in _logged_exes(first):
+            if prefix_for_exe(exe) == prefix:
+                return exe
+    return None
+
+
+def add_portable(exe: str | Path, name: str | None = None, progress: Progress = lambda _m: None) -> App:
+    """Register a program that needs no installer (a game folder, a portable tool) as an app with a
+    menu entry, in the same prefix its plain runs already use (saves and settings stay)."""
+    exe = Path(os.path.abspath(Path(exe).expanduser()))
+    if not exe.is_file():
+        raise FileNotFoundError(str(exe))
+    existing = _find_registered(exe)
+    if existing is not None:
+        return existing
+    prefix = prefix_for_exe(exe)
+    if not name:
+        try:
+            name = _mod("adopt")._nice_name(exe)
+        except Exception:
+            name = exe.stem
+    app = _register(name or exe.stem, exe, prefix, progress)
+    if app is None:
+        raise RuntimeError(f"could not register {exe}")
+    if containing_prefix(exe) is None:
+        _record_source(prefix, exe)
+    return app
+
+
+# --------------------------------------------------------------------------- unused prefixes
+
+@dataclass
+class UnusedPrefix:
+    path: Path
+    size: int                  # bytes on disk
+    source: Path | None        # exe of a plain run (portable game), if known
+    source_exists: bool
+
+    @property
+    def removable(self) -> bool:
+        """Safe to suggest deleting: no live program uses it (a portable game keeps its saves here)."""
+        return not self.source_exists
+
+
+def _disk_usage(root: Path) -> int:
+    total = 0
+    for dirpath, dirs, files in os.walk(root, followlinks=False):
+        for name in files + dirs:
+            try:
+                st = os.lstat(os.path.join(dirpath, name))
+            except OSError:
+                continue
+            total += getattr(st, "st_blocks", 0) * 512
+    return total
+
+
+def unused_prefixes(with_size: bool = True) -> list[UnusedPrefix]:
+    """Prefixes under PREFIXES_DIR that no registered app uses."""
+    try:
+        entries = sorted(paths.PREFIXES_DIR.iterdir())
+    except OSError:
+        return []
+    used = {os.path.realpath(a.prefix) for a in models.load_apps().values()}
+    out: list[UnusedPrefix] = []
+    for p in entries:
+        if p.name.startswith(".") or p.is_symlink() or not p.is_dir() or os.path.realpath(p) in used:
+            continue
+        src = prefix_source(p)
+        out.append(UnusedPrefix(p, _disk_usage(p) if with_size else 0, src, bool(src and src.is_file())))
+    return out
+
+
+def delete_prefix(prefix: str | Path) -> None:
+    """Delete one unused prefix of ours (never one a registered app uses)."""
+    prefix = Path(prefix)
+    if prefix.is_symlink() or not _within(prefix, paths.PREFIXES_DIR) or prefix.parent != paths.PREFIXES_DIR:
+        raise ValueError(f"not a winbridge prefix: {prefix}")
+    if any(os.path.realpath(a.prefix) == os.path.realpath(prefix) for a in models.load_apps().values()):
+        raise ValueError(f"prefix is used by an installed app: {prefix.name}")
+    kill_prefix(prefix)
     with _prefix_lock(prefix):
         shutil.rmtree(prefix, ignore_errors=True)
 

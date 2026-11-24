@@ -24,6 +24,14 @@ Start these once the GUI/diagnose agent has finished (it edits gui.py, cli.py, d
 - [ ] Hungarian UI strings (in progress with the GUI agent).
 - [ ] Real-world tests: MSI, Inno/NSIS installers, GUI apps under a display, umu `createprefix` verb, notify-send under D-Bus.
 
+## Usability (done)
+- [x] Core fonts in every prefix (MTA:SA "Error loading font! (verdana.ttf)"); setting `core_fonts`.
+- [x] Per-app settings (CLI `config`, GUI Settings…): name, runner, args, env, GameMode, MangoHud.
+- [x] Wine tools, other exes and winetricks verbs in an app's prefix (`run`, `tricks`, GUI).
+- [x] Portable programs into the menu (`add`, GUI toast and Storage group); unused prefix cleanup (`prune`).
+- [x] "auto" runner keeps a Wine-built prefix on Wine; `open` refuses non-Windows files (.desktop).
+- [ ] umu-database GAMEID lookup so protonfixes apply per game (needs network lookup + cache).
+
 ## Known limits (document, not fix)
 - Anti-cheat games, kernel-driver software and macOS apps do not run.
 

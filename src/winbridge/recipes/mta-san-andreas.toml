@@ -1,0 +1,9 @@
+[[recipe]]
+match = "mtasa-*.exe"
+winetricks = ["corefonts"]
+notes = "MTA:SA shows \"Error loading font! (verdana.ttf)\" without the Microsoft core fonts."
+
+[[recipe]]
+match = "multi theft auto.exe"
+winetricks = ["corefonts"]
+notes = "MTA:SA shows \"Error loading font! (verdana.ttf)\" without the Microsoft core fonts."

@@ -36,9 +36,9 @@ class GuiSmoke(unittest.TestCase):
     def test_app_menu_targets_app(self):
         gui = _gui()
         menu = gui.MainWindow._app_menu("my-app")
-        self.assertEqual(menu.get_n_items(), 3)
-        actions = [menu.get_item_attribute_value(i, "action", None).get_string() for i in range(3)]
-        self.assertEqual(actions, ["win.open-prefix", "win.kill-app", "win.remove-app"])
+        self.assertEqual(menu.get_n_items(), 4)
+        actions = [menu.get_item_attribute_value(i, "action", None).get_string() for i in range(4)]
+        self.assertEqual(actions, ["win.app-settings", "win.open-prefix", "win.kill-app", "win.remove-app"])
         self.assertEqual(menu.get_item_attribute_value(0, "target", None).get_string(), "my-app")
 
     def test_drop_filters_windows_programs(self):
